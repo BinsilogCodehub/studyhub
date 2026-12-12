@@ -25,6 +25,9 @@ export interface Assignment {
   title: string;
   description: string;
   dueDate: string;
+  startDate?: string;
+  startReminderDays?: number;
+  startReminderType?: "preset" | "custom";
   priority: AssignmentPriority;
   status: AssignmentStatus;
   createdAt: string;

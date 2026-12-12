@@ -58,6 +58,11 @@ function isAssignment(value: unknown): value is Assignment {
     isAssignmentPriority(value.priority) &&
     isAssignmentStatus(value.status) &&
     (value.userId === undefined || typeof value.userId === "string") &&
+    (value.startDate === undefined || isDateString(value.startDate)) &&
+    (value.startReminderDays === undefined || typeof value.startReminderDays === "number") &&
+    (value.startReminderType === undefined ||
+      value.startReminderType === "preset" ||
+      value.startReminderType === "custom") &&
     isDateString(value.createdAt)
   );
 }
@@ -108,6 +113,13 @@ export function parseStudyData(serialized: string | null): StudyData {
   const reminderIds = new Set(value.reminders.map((reminder) => reminder.reminderId));
   const subjectNames = value.subjects.map((subject) => subject.subjectName.trim().toLocaleLowerCase());
 
+  const normalizedAssignments = value.assignments.map((assignment) => ({
+    ...assignment,
+    startDate: assignment.startDate ?? assignment.dueDate,
+    startReminderDays: assignment.startReminderDays ?? 0,
+    startReminderType: assignment.startReminderType ?? ("preset" as const),
+  }));
+
   if (
     subjectIds.size !== value.subjects.length ||
     assignmentIds.size !== value.assignments.length ||
@@ -120,7 +132,7 @@ export function parseStudyData(serialized: string | null): StudyData {
     throw new Error("Saved StudyHub data contains duplicate or disconnected records and was not changed.");
   }
 
-  return value;
+  return { ...value, assignments: normalizedAssignments };
 }
 
 export function serializeStudyData(data: StudyData): string {

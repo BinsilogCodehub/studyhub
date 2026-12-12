@@ -1,33 +1,89 @@
 "use client";
 
-import { useState } from "react";
-import { Database, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { Bell, Database, LogOut, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { useAuth } from "@/providers/AuthProvider";
 import { useStudyData } from "@/providers/study-data-context";
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Local StudyHub data could not be reset.";
+  return error instanceof Error ? error.message : "StudyHub data could not be reset.";
 }
 
 export default function SettingsPage() {
   const { data, status, error, resetStudyData } = useStudyData();
+  const { user, signOutUser } = useAuth();
   const [confirmReset, setConfirmReset] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const resetPending = useRef(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     message: string;
   } | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | "unsupported">(
+    () =>
+      typeof window !== "undefined" && "Notification" in window
+        ? Notification.permission
+        : "unsupported",
+  );
+  const [browserNotificationsEnabled, setBrowserNotificationsEnabled] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.localStorage.getItem("studyhub.browser-notifications-enabled") === "true",
+  );
 
-  function resetData() {
+  async function enableBrowserNotifications() {
+    if (!("Notification" in window)) return;
+    const permission = await Notification.requestPermission();
+    setNotificationPermission(permission);
+    const enabled = permission === "granted";
+    setBrowserNotificationsEnabled(enabled);
+    window.localStorage.setItem(
+      "studyhub.browser-notifications-enabled",
+      enabled ? "true" : "false",
+    );
+    setFeedback({
+      type: enabled ? "success" : "error",
+      message: enabled
+        ? "Browser notifications enabled while StudyHub is open."
+        : "Notification permission was not granted. Dashboard reminders will still appear.",
+    });
+  }
+
+  function disableBrowserNotifications() {
+    setBrowserNotificationsEnabled(false);
+    window.localStorage.setItem("studyhub.browser-notifications-enabled", "false");
+    setFeedback({ type: "success", message: "Browser notifications disabled." });
+  }
+
+  async function resetData() {
+    if (resetPending.current) return;
+    resetPending.current = true;
+    setIsResetting(true);
     try {
-      resetStudyData();
-      setFeedback({ type: "success", message: "Local StudyHub data was cleared." });
+      await resetStudyData();
+      setFeedback({ type: "success", message: "Your Firestore study data was cleared." });
       setConfirmReset(false);
     } catch (resetError) {
       setFeedback({ type: "error", message: getErrorMessage(resetError) });
       setConfirmReset(false);
+    } finally {
+      resetPending.current = false;
+      setIsResetting(false);
+    }
+  }
+
+  async function signOut() {
+    setIsSigningOut(true);
+    try {
+      await signOutUser();
+    } catch (signOutError) {
+      setFeedback({ type: "error", message: getErrorMessage(signOutError) });
+      setIsSigningOut(false);
     }
   }
 
@@ -58,18 +114,37 @@ export default function SettingsPage() {
         </p>
       ) : null}
 
+      <Card className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div className="flex items-start gap-4">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#EEF4FF] text-[var(--accent)]">
+            <Database size={21} aria-hidden="true" />
+          </span>
+          <div>
+            <h3 className="font-bold text-[var(--primary-text)]">Your account</h3>
+            <p className="mt-1 text-sm text-[var(--secondary-text)]">{user?.email}</p>
+            <p className="mt-2 text-sm text-[var(--secondary-text)]">
+              Your study information is stored in Firestore and synced to this account.
+            </p>
+          </div>
+        </div>
+        <Button type="button" variant="secondary" onClick={signOut} disabled={isSigningOut}>
+          <LogOut size={17} aria-hidden="true" />
+          {isSigningOut ? "Signing out..." : "Sign out"}
+        </Button>
+      </Card>
+
       <Card className="p-5 sm:p-6">
         <div className="flex items-start gap-4">
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#EEF4FF] text-[var(--accent)]">
             <Database size={21} aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <h3 className="font-bold text-[var(--primary-text)]">Local browser storage</h3>
+            <h3 className="font-bold text-[var(--primary-text)]">Firestore study data</h3>
             {status === "ready" ? (
               <>
                 <p className="mt-2 text-sm leading-6 text-[var(--secondary-text)]">
-                  Your subjects, assignments, and reminders are saved in this browser on this device.
-                  They remain available after refresh, but are not synced to other devices.
+                  Your subjects, assignments, and reminders are saved to your authenticated account
+                  and remain available after refresh and on your other signed-in devices.
                 </p>
                 <p className="mt-3 text-sm font-medium text-[var(--primary-text)]">
                   {data.subjects.length} subjects · {data.assignments.length} assignments ·{" "}
@@ -78,38 +153,75 @@ export default function SettingsPage() {
               </>
             ) : (
               <p className="mt-2 text-sm leading-6 text-[var(--danger)]" role="alert">
-                {error ?? "Saved local data could not be loaded."} You can replace it with an empty
-                StudyHub workspace below.
+                {error ?? "Your saved study data could not be loaded."}
               </p>
             )}
           </div>
         </div>
       </Card>
 
+      <Card className="p-5 sm:p-6">
+        <div className="flex items-start gap-4">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#EEF4FF] text-[var(--accent)]">
+            <Bell size={21} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h3 className="font-bold text-[var(--primary-text)]">Assignment start notifications</h3>
+            <p className="mt-2 text-sm leading-6 text-[var(--secondary-text)]">
+              When enabled, StudyHub can send a browser notification after an assignment reaches its start date.
+              In-app dashboard reminders are always available. Notifications require StudyHub to be open.
+            </p>
+            {notificationPermission === "unsupported" ? (
+              <p className="mt-3 text-sm font-medium text-[var(--secondary-text)]">
+                Browser notifications are not supported here.
+              </p>
+            ) : (
+              <>
+                <p className="mt-3 text-sm font-medium text-[var(--primary-text)]">
+                  Permission: {notificationPermission}
+                  {browserNotificationsEnabled ? " · Enabled" : " · Disabled"}
+                </p>
+                {browserNotificationsEnabled ? (
+                  <Button type="button" variant="secondary" className="mt-4" onClick={disableBrowserNotifications}>
+                    Disable browser notifications
+                  </Button>
+                ) : (
+                  <Button type="button" className="mt-4" onClick={enableBrowserNotifications}>
+                    Enable notifications
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </Card>
+
       <Card className="border-[#FECACA] p-5 sm:p-6">
-        <h3 className="font-bold text-[var(--primary-text)]">Reset local data</h3>
+        <h3 className="font-bold text-[var(--primary-text)]">Reset cloud data</h3>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-[var(--secondary-text)]">
-          Remove all subjects, assignments, and reminders saved by StudyHub in this browser. This
-          cannot be undone. Use this if you want to start fresh or recover from unreadable saved data.
+          Permanently remove all subjects, assignments, and reminders from your StudyHub account
+          across all devices. This cannot be undone.
         </p>
         <Button
           type="button"
           variant="danger"
           className="mt-4"
           onClick={() => setConfirmReset(true)}
+          disabled={isResetting}
         >
           <Trash2 size={17} aria-hidden="true" />
-          Reset local data
+          Reset cloud data
         </Button>
       </Card>
 
       <ConfirmDialog
         open={confirmReset}
-        title="Reset all StudyHub data?"
-        description="All subjects, assignments, and reminders in this browser will be permanently removed."
+        title="Reset all StudyHub cloud data?"
+        description="All subjects, assignments, and reminders in your account will be permanently removed."
         confirmLabel="Reset data"
         onClose={() => setConfirmReset(false)}
         onConfirm={resetData}
+        isSubmitting={isResetting}
       />
     </div>
   );

@@ -1,11 +1,6 @@
 import type { ReactNode } from "react";
-import { AppShell } from "@/components/layout/AppShell";
-import { StudyDataProvider } from "@/providers/StudyDataProvider";
+import { AuthenticatedApp } from "@/components/auth/AuthenticatedApp";
 
 export default function AuthenticatedLayout({ children }: { children: ReactNode }) {
-  return (
-    <StudyDataProvider>
-      <AppShell>{children}</AppShell>
-    </StudyDataProvider>
-  );
+  return <AuthenticatedApp>{children}</AuthenticatedApp>;
 }

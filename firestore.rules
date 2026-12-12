@@ -1,0 +1,47 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function hasOwnedSubject(userId, subjectId) {
+      return subjectId == null ||
+        exists(/databases/$(database)/documents/users/$(userId)/subjects/$(subjectId)) ||
+        existsAfter(/databases/$(database)/documents/users/$(userId)/subjects/$(subjectId));
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && request.resource.data.uid == userId;
+      allow delete: if false;
+
+      match /subjects/{subjectId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+          request.resource.data.userId == userId;
+      }
+
+      match /assignments/{assignmentId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+          request.resource.data.userId == userId &&
+          hasOwnedSubject(userId, request.resource.data.subjectId);
+      }
+
+      match /reminders/{reminderId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+          request.resource.data.userId == userId;
+      }
+
+      match /meta/{documentId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+          request.resource.data.userId == userId;
+        allow delete: if false;
+      }
+    }
+  }
+}

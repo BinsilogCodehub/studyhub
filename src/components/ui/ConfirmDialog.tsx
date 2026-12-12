@@ -6,8 +6,9 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel?: string;
+  isSubmitting?: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<void>;
 }
 
 export function ConfirmDialog({
@@ -15,6 +16,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel = "Delete",
+  isSubmitting = false,
   onClose,
   onConfirm,
 }: ConfirmDialogProps) {
@@ -23,14 +25,14 @@ export function ConfirmDialog({
       open={open}
       title={title}
       description={description}
-      onClose={onClose}
+      onClose={isSubmitting ? () => {} : onClose}
       footer={
         <>
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={onClose} disabled={isSubmitting}>
             Cancel
           </Button>
-          <Button type="button" variant="danger" onClick={onConfirm}>
-            {confirmLabel}
+          <Button type="button" variant="danger" onClick={onConfirm} disabled={isSubmitting}>
+            {isSubmitting ? "Working..." : confirmLabel}
           </Button>
         </>
       }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { BookOpen, Pencil, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -34,6 +34,9 @@ export default function SubjectsPage() {
   const [modal, setModal] = useState<ModalState>(null);
   const [form, setForm] = useState<SubjectInput>(defaultForm);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const operationPending = useRef(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
     null,
   );
@@ -54,34 +57,44 @@ export default function SubjectsPage() {
     setModal({ type: "form", subjectId: subject.subjectId });
   }
 
-  function submitSubject(event: FormEvent<HTMLFormElement>) {
+  async function submitSubject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (modal?.type !== "form") return;
+    if (modal?.type !== "form" || operationPending.current) return;
 
+    operationPending.current = true;
+    setIsSaving(true);
     try {
       if (modal.subjectId) {
-        updateSubject(modal.subjectId, form);
+        await updateSubject(modal.subjectId, form);
         setFeedback({ type: "success", message: "Subject updated." });
       } else {
-        addSubject(form);
+        await addSubject(form);
         setFeedback({ type: "success", message: "Subject added." });
       }
       setModal(null);
       setFormError(null);
     } catch (submitError) {
       setFormError(getErrorMessage(submitError));
+    } finally {
+      operationPending.current = false;
+      setIsSaving(false);
     }
   }
 
-  function confirmDelete() {
-    if (modal?.type !== "delete") return;
+  async function confirmDelete() {
+    if (modal?.type !== "delete" || operationPending.current) return;
+    operationPending.current = true;
+    setIsDeleting(true);
     try {
-      deleteSubject(modal.subject.subjectId);
+      await deleteSubject(modal.subject.subjectId);
       setFeedback({ type: "success", message: "Subject deleted. Its assignments were kept." });
       setModal(null);
     } catch (deleteError) {
       setFeedback({ type: "error", message: getErrorMessage(deleteError) });
       setModal(null);
+    } finally {
+      operationPending.current = false;
+      setIsDeleting(false);
     }
   }
 
@@ -216,8 +229,8 @@ export default function SubjectsPage() {
             <Button type="button" variant="secondary" onClick={() => setModal(null)}>
               Cancel
             </Button>
-            <Button type="submit" form="subject-form">
-              {editingSubject ? "Save changes" : "Add subject"}
+            <Button type="submit" form="subject-form" disabled={isSaving}>
+              {isSaving ? "Saving..." : editingSubject ? "Save changes" : "Add subject"}
             </Button>
           </>
         }
@@ -267,6 +280,7 @@ export default function SubjectsPage() {
         }
         onClose={() => setModal(null)}
         onConfirm={confirmDelete}
+        isSubmitting={isDeleting}
       />
     </div>
   );

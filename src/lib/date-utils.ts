@@ -39,3 +39,18 @@ export function formatDateTime(value: string): string {
 export function isPastDueDate(value: string, now = new Date()): boolean {
   return new Date(`${value.slice(0, 10)}T23:59:59`).getTime() < now.getTime();
 }
+
+export function subtractDays(dateValue: string, days: number): string {
+  const [year, month, day] = dateValue.slice(0, 10).split("-").map(Number);
+  if (!year || !month || !day) return dateValue;
+  const date = new Date(year, month - 1, day);
+  date.setDate(date.getDate() - days);
+  return getLocalDateValue(date);
+}
+
+export function getDaysRemaining(dueDate: string, now = new Date()): number {
+  const [year, month, day] = dueDate.slice(0, 10).split("-").map(Number);
+  const due = new Date(year, month - 1, day);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.ceil((due.getTime() - today.getTime()) / 86_400_000);
+}

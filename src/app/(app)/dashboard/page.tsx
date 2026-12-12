@@ -1,18 +1,68 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { BookOpen, CalendarDays, ClipboardList } from "lucide-react";
+import { Bell, BookOpen, CalendarDays, ClipboardList } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StudyDataStatusMessage } from "@/components/ui/StudyDataStatus";
 import { useStudyClock } from "@/lib/clock";
-import { formatDate, isPastDueDate } from "@/lib/date-utils";
+import { formatDate, getLocalDateValue, isPastDueDate } from "@/lib/date-utils";
 import { useStudyData } from "@/providers/study-data-context";
 
 export default function DashboardPage() {
   const { data, status, error } = useStudyData();
   const now = useStudyClock();
+  const [inAppNotifications, setInAppNotifications] = useState<string[]>([]);
+
+  useEffect(() => {
+    const today = getLocalDateValue(new Date(now));
+    const reached = data.assignments.filter((assignment) => {
+      const startDate = (assignment.startDate ?? assignment.dueDate).slice(0, 10);
+      return assignment.status !== "Completed" && startDate <= today && startDate >= "0001-01-01";
+    });
+    if (reached.length === 0) return;
+
+    const notifiedKey = "studyhub.assignment-start-notifications";
+    let notified: string[] = [];
+    try {
+      notified = JSON.parse(window.localStorage.getItem(notifiedKey) ?? "[]") as string[];
+    } catch {
+      notified = [];
+    }
+    const fresh = reached
+      .filter((assignment) => {
+        const startDate = (assignment.startDate ?? assignment.dueDate).slice(0, 10);
+        const notificationId = `${assignment.assignmentId}:${startDate}`;
+        return !notified.includes(notificationId);
+      });
+    if (fresh.length === 0) return;
+
+    const nextNotified = [...notified];
+    const messages = fresh.map((assignment) => {
+      const startDate = (assignment.startDate ?? assignment.dueDate).slice(0, 10);
+      const notificationId = `${assignment.assignmentId}:${startDate}`;
+      nextNotified.push(notificationId);
+      if (
+        window.localStorage.getItem("studyhub.browser-notifications-enabled") === "true" &&
+        "Notification" in window &&
+        Notification.permission === "granted"
+      ) {
+        new Notification("Time to start an assignment", {
+          body: `${assignment.title} is ready to start today.`,
+          tag: notificationId,
+        });
+      }
+      return `${assignment.title} is ready to start today.`;
+    });
+
+    window.localStorage.setItem(notifiedKey, JSON.stringify(nextNotified));
+    const timer = window.setTimeout(() => {
+      setInAppNotifications((current) => Array.from(new Set([...current, ...messages])));
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [data.assignments, now]);
 
   if (status !== "ready") {
     return <StudyDataStatusMessage status={status} error={error} />;
@@ -21,6 +71,17 @@ export default function DashboardPage() {
   const activeAssignments = data.assignments
     .filter((assignment) => assignment.status !== "Completed")
     .sort((first, second) => first.dueDate.localeCompare(second.dueDate));
+  const today = getLocalDateValue(new Date(now));
+  const assignmentsToStart = activeAssignments
+    .filter((assignment) => (assignment.startDate ?? assignment.dueDate).slice(0, 10) <= today)
+    .sort((first, second) =>
+      (first.startDate ?? first.dueDate).localeCompare(second.startDate ?? second.dueDate),
+    );
+  const upcomingStartReminders = activeAssignments
+    .filter((assignment) => (assignment.startDate ?? assignment.dueDate).slice(0, 10) > today)
+    .sort((first, second) =>
+      (first.startDate ?? first.dueDate).localeCompare(second.startDate ?? second.dueDate),
+    );
   const upcomingReminders = data.reminders.filter(
     (reminder) => !reminder.isCompleted && new Date(reminder.reminderDate).getTime() >= now,
   );
@@ -58,6 +119,101 @@ export default function DashboardPage() {
           </Card>
         ))}
       </section>
+
+      {inAppNotifications.length > 0 ? (
+        <div className="flex items-start gap-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-4" role="status">
+          <Bell size={19} className="mt-0.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+          <div>
+            <p className="font-bold text-[var(--primary-text)]">Assignment start reminder</p>
+            {inAppNotifications.map((message) => (
+              <p key={message} className="mt-1 text-sm text-[var(--secondary-text)]">{message}</p>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <section aria-labelledby="assignments-to-start-heading">
+        <div className="mb-4">
+          <h3 id="assignments-to-start-heading" className="text-lg font-bold text-[var(--primary-text)]">
+            Assignments to Start
+          </h3>
+          <p className="mt-1 text-sm text-[var(--secondary-text)]">
+            Work that has reached its start date.
+          </p>
+        </div>
+        {assignmentsToStart.length === 0 ? (
+          <EmptyState
+            icon={<ClipboardList size={22} aria-hidden="true" />}
+            title="Nothing to start right now"
+            description="Assignments that reach their selected start date will appear here."
+          />
+        ) : (
+          <div className="space-y-3">
+            {assignmentsToStart.map((assignment) => {
+              const subject = data.subjects.find((item) => item.subjectId === assignment.subjectId);
+              const startDate = (assignment.startDate ?? assignment.dueDate).slice(0, 10);
+              const startsToday = startDate === today;
+              return (
+                <Card
+                  key={assignment.assignmentId}
+                  className={`flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5 ${
+                    startsToday ? "border-[#93C5FD] bg-[#F8FBFF]" : ""
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#EEF4FF] text-[var(--accent)]">
+                      <ClipboardList size={19} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-[var(--primary-text)]">{assignment.title}</p>
+                      <p className="mt-1 text-sm text-[var(--secondary-text)]">
+                        {subject?.subjectName ?? "Subject removed"}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                    {startsToday ? <Badge tone="green">Start today</Badge> : null}
+                    <Badge tone={assignment.priority === "High" ? "yellow" : assignment.priority === "Medium" ? "blue" : "gray"}>
+                      {assignment.priority} priority
+                    </Badge>
+                    <Badge tone={assignment.status === "In Progress" ? "blue" : "gray"}>{assignment.status}</Badge>
+                    <span className="text-sm font-semibold text-[var(--secondary-text)]">
+                      Start {formatDate(startDate)} · Due {formatDate(assignment.dueDate)}
+                    </span>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {upcomingStartReminders.length > 0 ? (
+        <section aria-labelledby="upcoming-start-reminders-heading">
+          <div className="mb-4">
+            <h3 id="upcoming-start-reminders-heading" className="text-lg font-bold text-[var(--primary-text)]">
+              Upcoming start reminders
+            </h3>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            {upcomingStartReminders.slice(0, 6).map((assignment) => {
+              const subject = data.subjects.find((item) => item.subjectId === assignment.subjectId);
+              const startDate = (assignment.startDate ?? assignment.dueDate).slice(0, 10);
+              return (
+                <Card key={assignment.assignmentId} className="p-4">
+                  <p className="font-semibold text-[var(--primary-text)]">{assignment.title}</p>
+                  <p className="mt-1 text-sm text-[var(--secondary-text)]">
+                    {subject?.subjectName ?? "Subject removed"}
+                  </p>
+                  <p className="mt-3 text-sm font-medium text-[var(--accent)]">
+                    Starts {formatDate(startDate)} · Due {formatDate(assignment.dueDate)}
+                  </p>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
 
       <section aria-labelledby="assignments-heading">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

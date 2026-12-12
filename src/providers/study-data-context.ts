@@ -1,37 +1,29 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { StudyData } from "@/types";
-import type { StudyDataStatus } from "@/lib/study-data-store";
-import {
-  addAssignment,
-  addReminder,
-  addSubject,
-  deleteAssignment,
-  deleteReminder,
-  deleteSubject,
-  resetStudyData,
-  setReminderCompleted,
-  updateAssignment,
-  updateReminder,
-  updateSubject,
+import type { Assignment, Reminder, StudyData, Subject } from "@/types";
+import type {
+  AssignmentInput,
+  ReminderInput,
+  StudyDataStatus,
+  SubjectInput,
 } from "@/lib/study-data-store";
 
 interface StudyDataContextValue {
   data: StudyData;
   status: StudyDataStatus;
   error: string | null;
-  addSubject: typeof addSubject;
-  updateSubject: typeof updateSubject;
-  deleteSubject: typeof deleteSubject;
-  addAssignment: typeof addAssignment;
-  updateAssignment: typeof updateAssignment;
-  deleteAssignment: typeof deleteAssignment;
-  addReminder: typeof addReminder;
-  updateReminder: typeof updateReminder;
-  setReminderCompleted: typeof setReminderCompleted;
-  deleteReminder: typeof deleteReminder;
-  resetStudyData: typeof resetStudyData;
+  addSubject: (input: SubjectInput) => Promise<Subject>;
+  updateSubject: (subjectId: string, input: SubjectInput) => Promise<Subject>;
+  deleteSubject: (subjectId: string) => Promise<void>;
+  addAssignment: (input: AssignmentInput) => Promise<Assignment>;
+  updateAssignment: (assignmentId: string, input: AssignmentInput) => Promise<Assignment>;
+  deleteAssignment: (assignmentId: string) => Promise<void>;
+  addReminder: (input: ReminderInput) => Promise<Reminder>;
+  updateReminder: (reminderId: string, input: ReminderInput) => Promise<Reminder>;
+  setReminderCompleted: (reminderId: string, isCompleted: boolean) => Promise<Reminder>;
+  deleteReminder: (reminderId: string) => Promise<void>;
+  resetStudyData: () => Promise<void>;
 }
 
 export const StudyDataContext = createContext<StudyDataContextValue | null>(null);

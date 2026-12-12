@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { CalendarDays, ClipboardList, Pencil, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
@@ -12,7 +12,13 @@ import { Field, Input, Textarea } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { StudyDataStatusMessage } from "@/components/ui/StudyDataStatus";
 import { useStudyClock } from "@/lib/clock";
-import { formatDate, getLocalDateValue, isPastDueDate } from "@/lib/date-utils";
+import {
+  formatDate,
+  getDaysRemaining,
+  getLocalDateValue,
+  isPastDueDate,
+  subtractDays,
+} from "@/lib/date-utils";
 import { useStudyData } from "@/providers/study-data-context";
 import type { AssignmentInput } from "@/lib/study-data-store";
 import type { Assignment, AssignmentPriority, AssignmentStatus } from "@/types";
@@ -31,6 +37,9 @@ function getDefaultForm(subjectId = ""): AssignmentInput {
     description: "",
     subjectId,
     dueDate: getLocalDateValue(),
+    startDate: getLocalDateValue(),
+    startReminderDays: 0,
+    startReminderType: "preset",
     priority: "Medium",
     status: "Pending",
   };
@@ -61,10 +70,16 @@ export default function AssignmentsPage() {
     description: "",
     subjectId: "",
     dueDate: "",
+    startDate: "",
+    startReminderDays: 0,
+    startReminderType: "preset",
     priority: "Medium",
     status: "Pending",
   });
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const operationPending = useRef(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
     null,
   );
@@ -83,6 +98,9 @@ export default function AssignmentsPage() {
       description: assignment.description,
       subjectId: assignment.subjectId,
       dueDate: assignment.dueDate.slice(0, 10),
+      startDate: (assignment.startDate ?? assignment.dueDate).slice(0, 10),
+      startReminderDays: assignment.startReminderDays ?? 0,
+      startReminderType: assignment.startReminderType ?? "preset",
       priority: assignment.priority,
       status: assignment.status,
     });
@@ -90,32 +108,42 @@ export default function AssignmentsPage() {
     setModal({ type: "form", assignmentId: assignment.assignmentId });
   }
 
-  function submitAssignment(event: FormEvent<HTMLFormElement>) {
+  async function submitAssignment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (modal?.type !== "form") return;
+    if (modal?.type !== "form" || operationPending.current) return;
 
+    operationPending.current = true;
+    setIsSaving(true);
     try {
       if (modal.assignmentId) {
-        updateAssignment(modal.assignmentId, form);
+        await updateAssignment(modal.assignmentId, form);
         setFeedback({ type: "success", message: "Assignment updated." });
       } else {
-        addAssignment(form);
+        await addAssignment(form);
         setFeedback({ type: "success", message: "Assignment added." });
       }
       setModal(null);
       setFormError(null);
     } catch (submitError) {
       setFormError(getErrorMessage(submitError));
+    } finally {
+      operationPending.current = false;
+      setIsSaving(false);
     }
   }
 
-  function confirmDelete() {
-    if (modal?.type !== "delete") return;
+  async function confirmDelete() {
+    if (modal?.type !== "delete" || operationPending.current) return;
+    operationPending.current = true;
+    setIsDeleting(true);
     try {
-      deleteAssignment(modal.assignment.assignmentId);
+      await deleteAssignment(modal.assignment.assignmentId);
       setFeedback({ type: "success", message: "Assignment deleted." });
     } catch (deleteError) {
       setFeedback({ type: "error", message: getErrorMessage(deleteError) });
+    } finally {
+      operationPending.current = false;
+      setIsDeleting(false);
     }
     setModal(null);
   }
@@ -250,6 +278,13 @@ export default function AssignmentsPage() {
             const overdue =
               assignment.status !== "Completed" &&
               isPastDueDate(assignment.dueDate, new Date(now));
+            const startDate = (assignment.startDate ?? assignment.dueDate).slice(0, 10);
+            const today = getLocalDateValue(new Date(now));
+            const readyToStart =
+              assignment.status !== "Completed" &&
+              startDate <= today &&
+              today <= assignment.dueDate.slice(0, 10);
+            const daysRemaining = getDaysRemaining(assignment.dueDate, new Date(now));
 
             return (
               <Card key={assignment.assignmentId} className="p-5">
@@ -260,6 +295,7 @@ export default function AssignmentsPage() {
                         {assignment.title}
                       </h3>
                       {overdue ? <Badge tone="red">Overdue</Badge> : null}
+                      {readyToStart ? <Badge tone="green">Ready to start today</Badge> : null}
                     </div>
                     <p className="mt-2 whitespace-pre-wrap text-sm leading-5 text-[var(--secondary-text)]">
                       {assignment.description || "No description added."}
@@ -297,6 +333,24 @@ export default function AssignmentsPage() {
                   <CalendarDays size={16} aria-hidden="true" />
                   Due {formatDate(assignment.dueDate)}
                 </p>
+                <div className="mt-3 grid gap-2 text-sm text-[var(--secondary-text)] sm:grid-cols-2">
+                  <p><span className="font-semibold text-[var(--primary-text)]">Start date:</span> {formatDate(startDate)}</p>
+                  <p><span className="font-semibold text-[var(--primary-text)]">Due date:</span> {formatDate(assignment.dueDate)}</p>
+                  <p>
+                    <span className="font-semibold text-[var(--primary-text)]">Deadline:</span>{" "}
+                    {assignment.status === "Completed"
+                      ? "Completed"
+                      : daysRemaining < 0
+                        ? `${Math.abs(daysRemaining)} days overdue`
+                        : daysRemaining === 0
+                          ? "Due today"
+                          : `${daysRemaining} day${daysRemaining === 1 ? "" : "s"} remaining`}
+                  </p>
+                  <p>
+                    <span className="font-semibold text-[var(--primary-text)]">Ready to start:</span>{" "}
+                    {assignment.status === "Completed" ? "No - completed" : readyToStart ? "Yes - start now" : "Not yet"}
+                  </p>
+                </div>
               </Card>
             );
           })}
@@ -313,8 +367,8 @@ export default function AssignmentsPage() {
             <Button type="button" variant="secondary" onClick={() => setModal(null)}>
               Cancel
             </Button>
-            <Button type="submit" form="assignment-form">
-              {editingAssignment ? "Save changes" : "Add assignment"}
+            <Button type="submit" form="assignment-form" disabled={isSaving}>
+              {isSaving ? "Saving..." : editingAssignment ? "Save changes" : "Add assignment"}
             </Button>
           </>
         }
@@ -367,7 +421,17 @@ export default function AssignmentsPage() {
                 type="date"
                 required
                 value={form.dueDate}
-                onChange={(event) => setForm({ ...form, dueDate: event.target.value })}
+                onChange={(event) => {
+                  const dueDate = event.target.value;
+                  setForm({
+                    ...form,
+                    dueDate,
+                    startDate:
+                      form.startReminderType === "preset"
+                        ? subtractDays(dueDate, form.startReminderDays ?? 0)
+                        : form.startDate,
+                  });
+                }}
               />
             </Field>
             <Field label="Priority" htmlFor="assignment-priority" required>
@@ -388,6 +452,71 @@ export default function AssignmentsPage() {
               </select>
             </Field>
           </div>
+          <section className="rounded-xl border border-[var(--border)] bg-[var(--background)] p-4">
+            <h3 className="text-sm font-bold text-[var(--primary-text)]">When should I start?</h3>
+            <p className="mt-1 text-sm text-[var(--secondary-text)]">
+              Choose a reminder date based on the deadline.
+            </p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field label="Start reminder" htmlFor="assignment-start-reminder">
+                <select
+                  id="assignment-start-reminder"
+                  value={form.startReminderType === "custom" ? "custom" : String(form.startReminderDays ?? 0)}
+                  onChange={(event) => {
+                    if (event.target.value === "custom") {
+                      setForm({
+                        ...form,
+                        startReminderType: "custom",
+                        startDate: form.startDate || form.dueDate,
+                      });
+                    } else {
+                      const days = Number(event.target.value);
+                      setForm({
+                        ...form,
+                        startReminderType: "preset",
+                        startReminderDays: days,
+                        startDate: subtractDays(form.dueDate, days),
+                      });
+                    }
+                  }}
+                  className="h-11 w-full rounded-lg border border-[var(--border)] bg-white px-3 text-sm text-[var(--primary-text)] outline-none focus:border-[var(--accent)] focus:ring-3 focus:ring-[#DBEAFE]"
+                >
+                  <option value="0">On the deadline date</option>
+                  <option value="1">1 day before</option>
+                  <option value="2">2 days before</option>
+                  <option value="3">3 days before</option>
+                  <option value="5">5 days before</option>
+                  <option value="7">7 days before</option>
+                  <option value="14">14 days before</option>
+                  <option value="custom">Custom date</option>
+                </select>
+              </Field>
+              <Field
+                label="Preferred start date"
+                htmlFor="assignment-start-date"
+                hint={
+                  form.startDate && form.dueDate && form.startDate <= form.dueDate
+                    ? `Suggested start date: ${formatDate(form.startDate)}`
+                    : "Start date must be on or before the due date."
+                }
+              >
+                <Input
+                  id="assignment-start-date"
+                  type="date"
+                  required
+                  max={form.dueDate || undefined}
+                  value={form.startDate ?? form.dueDate}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      startDate: event.target.value,
+                      startReminderType: "custom",
+                    })
+                  }
+                />
+              </Field>
+            </div>
+          </section>
           <Field label="Status" htmlFor="assignment-status" required>
             <select
               id="assignment-status"
@@ -419,6 +548,7 @@ export default function AssignmentsPage() {
         }
         onClose={() => setModal(null)}
         onConfirm={confirmDelete}
+        isSubmitting={isDeleting}
       />
     </div>
   );

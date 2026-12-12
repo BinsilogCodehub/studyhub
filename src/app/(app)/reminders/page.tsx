@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Bell, Check, Clock3, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -57,6 +57,10 @@ export default function RemindersPage() {
     isCompleted: false,
   });
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [pendingReminderId, setPendingReminderId] = useState<string | null>(null);
+  const operationPending = useRef(false);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
     null,
   );
@@ -78,44 +82,60 @@ export default function RemindersPage() {
     setModal({ type: "form", reminderId: reminder.reminderId });
   }
 
-  function submitReminder(event: FormEvent<HTMLFormElement>) {
+  async function submitReminder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (modal?.type !== "form") return;
+    if (modal?.type !== "form" || operationPending.current) return;
 
+    operationPending.current = true;
+    setIsSaving(true);
     try {
       if (modal.reminderId) {
-        updateReminder(modal.reminderId, form);
+        await updateReminder(modal.reminderId, form);
         setFeedback({ type: "success", message: "Reminder updated." });
       } else {
-        addReminder(form);
+        await addReminder(form);
         setFeedback({ type: "success", message: "Reminder created." });
       }
       setModal(null);
       setFormError(null);
     } catch (submitError) {
       setFormError(getErrorMessage(submitError));
+    } finally {
+      operationPending.current = false;
+      setIsSaving(false);
     }
   }
 
-  function toggleCompleted(reminder: Reminder) {
+  async function toggleCompleted(reminder: Reminder) {
+    if (operationPending.current) return;
+    operationPending.current = true;
+    setPendingReminderId(reminder.reminderId);
     try {
-      setReminderCompleted(reminder.reminderId, !reminder.isCompleted);
+      await setReminderCompleted(reminder.reminderId, !reminder.isCompleted);
       setFeedback({
         type: "success",
         message: reminder.isCompleted ? "Reminder moved back to upcoming." : "Reminder completed.",
       });
     } catch (toggleError) {
       setFeedback({ type: "error", message: getErrorMessage(toggleError) });
+    } finally {
+      operationPending.current = false;
+      setPendingReminderId(null);
     }
   }
 
-  function confirmDelete() {
-    if (modal?.type !== "delete") return;
+  async function confirmDelete() {
+    if (modal?.type !== "delete" || operationPending.current) return;
+    operationPending.current = true;
+    setIsDeleting(true);
     try {
-      deleteReminder(modal.reminder.reminderId);
+      await deleteReminder(modal.reminder.reminderId);
       setFeedback({ type: "success", message: "Reminder deleted." });
     } catch (deleteError) {
       setFeedback({ type: "error", message: getErrorMessage(deleteError) });
+    } finally {
+      operationPending.current = false;
+      setIsDeleting(false);
     }
     setModal(null);
   }
@@ -237,7 +257,7 @@ export default function RemindersPage() {
                       <Clock3 size={16} aria-hidden="true" />
                       {formatDateTime(reminder.reminderDate)}
                     </p>
-                    <Button type="button" variant="secondary" size="sm" onClick={() => toggleCompleted(reminder)}>
+                    <Button type="button" variant="secondary" size="sm" onClick={() => toggleCompleted(reminder)} disabled={pendingReminderId === reminder.reminderId}>
                       <Check size={16} aria-hidden="true" />
                       Mark complete
                     </Button>
@@ -291,6 +311,7 @@ export default function RemindersPage() {
                     size="sm"
                     aria-label={`Reopen ${reminder.title}`}
                     onClick={() => toggleCompleted(reminder)}
+                    disabled={pendingReminderId === reminder.reminderId}
                   >
                     <RotateCcw size={16} aria-hidden="true" />
                   </Button>
@@ -320,8 +341,8 @@ export default function RemindersPage() {
             <Button type="button" variant="secondary" onClick={() => setModal(null)}>
               Cancel
             </Button>
-            <Button type="submit" form="reminder-form">
-              {editingReminder ? "Save changes" : "Create reminder"}
+            <Button type="submit" form="reminder-form" disabled={isSaving}>
+              {isSaving ? "Saving..." : editingReminder ? "Save changes" : "Create reminder"}
             </Button>
           </>
         }
@@ -370,6 +391,7 @@ export default function RemindersPage() {
         }
         onClose={() => setModal(null)}
         onConfirm={confirmDelete}
+        isSubmitting={isDeleting}
       />
     </div>
   );
